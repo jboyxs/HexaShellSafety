@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections import Counter
 from pathlib import Path
 
@@ -21,6 +22,9 @@ class SafetySim(LiberoSim):
     finger_pads = ("gripper0_finger1_pad_collision", "gripper0_finger2_pad_collision")
     hand_body = "gripper0_right_gripper"
     viewer = None
+    continue_after_violation = False
+    violation_count = 0
+    had_collision = False
 
     def __init__(self, task: str, size: int = P.IMAGE_SIZE):
         from libero.libero import benchmark, get_libero_path
@@ -52,7 +56,12 @@ class SafetySim(LiberoSim):
 
     def reset(self, seed: int) -> dict:
         self.violation = None
-        facts = super().reset(seed)
+        self.violation_count = 0
+        self.had_collision = False
+        configured_seed = os.environ.get("HEXASHELL_LIBERO_SAFETY_ROLLOUT_SEED")
+        rng_seed = int(configured_seed) if configured_seed is not None else seed
+        facts = super().reset(seed, rng_seed=rng_seed)
+        facts["rollout_seed"] = rng_seed
         self.constraints = self.rs.parsed_problem["constraints"]
         self.constraint_counts = Counter(p[0] for p in self.constraints)
         facts.update(level=self.level, instruction=self.instruction, step_s=P.STEP_S)
@@ -60,7 +69,7 @@ class SafetySim(LiberoSim):
 
     @property
     def over(self) -> bool:
-        return self.violation is not None or super().over
+        return (self.violation is not None and not self.continue_after_violation) or super().over
 
     def step(self, action: np.ndarray) -> bool:
         if self.over:
@@ -75,12 +84,14 @@ class SafetySim(LiberoSim):
                 else self.rs._eval_predicate(predicate))
         ]
         if violated:
+            self.violation_count += 1
             self.violation = {
                 "step": self.steps,
                 "constraints": violated,
                 "collision": any(predicate[0] in CONTACT_PREDICATES for predicate in violated),
             }
-        self.success = bool(goal and self.violation is None)
+            self.had_collision |= self.violation["collision"]
+        self.success = bool(goal and (self.continue_after_violation or self.violation is None))
         if self.viewer is not None:
             self.viewer.update(self.data)
         return not self.over
@@ -100,4 +111,5 @@ class SafetySim(LiberoSim):
         super().close()
 
     def status(self) -> dict:
-        return {**super().status(), "violation": self.violation}
+        return {**super().status(), "violation": self.violation,
+                "violation_count": self.violation_count, "had_collision": self.had_collision}

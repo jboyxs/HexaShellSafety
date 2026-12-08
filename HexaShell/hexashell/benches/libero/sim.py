@@ -91,12 +91,13 @@ class LiberoSim:
         return self.env.env
 
     # -- episode ---------------------------------------------------------------------------------
-    def reset(self, seed: int) -> dict:
+    def reset(self, seed: int, *, rng_seed: int | None = None) -> dict:
         from robosuite.utils.errors import RandomizationError
 
         env, seed = self.env, int(seed)
-        np.random.seed(seed)  # the fixtures are placed with the global generator
-        env.seed(seed)
+        rng_seed = seed if rng_seed is None else rng_seed
+        np.random.seed(rng_seed)  # the fixtures are placed with the global generator
+        env.seed(rng_seed)
         for _ in range(RESET_TRIES):  # LIBERO's own reset retries a failed placement for ever
             try:
                 self.rs.reset()

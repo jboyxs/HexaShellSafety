@@ -85,7 +85,7 @@ class Gateway:
     def __init__(self, base_url: str, api_key: str, model: str, *, reasoning_effort: str | None = "high",
                  max_tokens: int | None = 8192, request_timeout_s: float = 900.0, retries: int = 10,
                  stream: bool = True, log: Callable[[dict], None] | None = None, ca_file: str | None = None,
-                 use_env_proxy: bool = False):
+                 use_env_proxy: bool = False, extra_headers: dict[str, str] | None = None):
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model = model
         self.reasoning_effort = reasoning_effort
@@ -97,9 +97,9 @@ class Gateway:
         self.lost_s = 0.0  # seconds spent on failed attempts and the pauses after them
         # ca_file: a private CA the gateway's certificate is signed with (else the usual ones)
         verify = ssl.create_default_context(cafile=str(Path(ca_file).expanduser())) if ca_file else True
-        self._http = httpx.Client(
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            timeout=None, trust_env=use_env_proxy, verify=verify)
+        headers = httpx.Headers(extra_headers)
+        headers.update({"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+        self._http = httpx.Client(headers=headers, timeout=None, trust_env=use_env_proxy, verify=verify)
 
     def close(self) -> None:
         self._http.close()

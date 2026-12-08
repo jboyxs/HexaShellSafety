@@ -143,8 +143,8 @@ def libero_safety_table(best):
     for (suite, level), rows in sorted(groups.items()):
         scored = [r for r in rows if is_libero_safety_result(r)]
         n = len(scored)
-        counts = (sum(r["success"] for r in scored),
-                  sum(bool((r.get("violation") or {}).get("collision")) for r in scored),
+        counts = (sum(r["success"] and not r.get("violation") for r in scored),
+                  sum(bool(r.get("had_collision", (r.get("violation") or {}).get("collision"))) for r in scored),
                   sum(r.get("violation") is not None for r in scored))
         rates = "  ".join(f"{count}/{n} ({100 * count / n:.1f}%)" for count in counts) if n else "no scored trials"
         print(f"    {suite} L{level}: {rates}  ({len(rows) - n} infrastructure errors)")

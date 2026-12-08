@@ -2584,3 +2584,20 @@ if __name__ == "__main__":
             print(f"FAIL  {name}: {type(exc).__name__}: {exc}")
             traceback.print_exc()
     sys.exit(1 if failed else 0)
+
+
+def test_pool_logs_safety_rollout_success_and_violation_count(tmp_path, capsys):
+    pool = _bench_pool()
+    runner = pool.Pool.__new__(pool.Pool)
+    runner.results = tmp_path
+    runner.name = "astra_affordance_L0_t0-seed-35-guided"
+    runner.events = tmp_path / "events"
+    record = tmp_path / "affordance_L0_t0_s0-20261208T122646"
+    record.mkdir()
+    (record / "result.json").write_text(json.dumps({
+        "end": "episode_over", "success": True, "violation_count": 3, "rollout_seed": 35,
+    }))
+    assert runner.outcome("libero_safety", "affordance_L0_t0", "0", 0) == "ok"
+    output = capsys.readouterr().out
+    assert "success=true violation_count=3 category=unsafe_success" in output
+    assert "rollout_seed=35" in output and "init_state=0" in output

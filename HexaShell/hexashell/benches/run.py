@@ -4,7 +4,8 @@
 ``--bench dexjoco_x --task hammer_nail --seed 101165``).
 
 Agent settings: the benchmark's limits (replies, time) as defaults, then ``config/benches.yml``
-(or ``--config``), then ``HEXASHELL_<NAME>`` environment variables, then ``--set name=value``.
+(or ``HEXASHELL_BENCH_CONFIG`` or ``--config``), then ``HEXASHELL_<NAME>`` environment variables,
+then ``--set name=value``.
 Machine settings: ``--python``, the benchmark's own Python (default ``$HEXASHELL_<BENCH>_PYTHON``);
 ``--env-file``, a file of ``export`` lines its server needs (``$HEXASHELL_<BENCH>_ENV``); ``--egl``,
 the GPU that renders (``$HEXASHELL_EGL_DEVICE``); ``--sim-socket``, a warm simulator server to play on
@@ -127,11 +128,7 @@ def settings_for(bench: str, task: str, config: str | None, sets: list[str]):
         name, sep, value = item.partition("=")
         if not sep or name not in names:
             raise SystemExit(f"--set {item!r}: NAME=VALUE with NAME one of {', '.join(sorted(names))}")
-        kind = type(getattr(settings, name))
-        if kind is bool:
-            setattr(settings, name, value.strip().lower() in ("1", "true", "yes", "on"))
-        else:
-            setattr(settings, name, kind(value))
+        settings.set_value(name, value)
     return settings
 
 
@@ -141,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--task", required=True)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--out", default=str(ROOT / "results" / "benches"))
-    ap.add_argument("--config", default=str(ROOT / "config" / "benches.yml"))
+    ap.add_argument("--config", default=os.environ.get("HEXASHELL_BENCH_CONFIG"))
     ap.add_argument("--python", default=None, help="the benchmark's Python")
     ap.add_argument("--env-file", default=None)
     ap.add_argument("--egl", default=None, help="GPU index for rendering")
@@ -161,7 +158,9 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"--python or $HEXASHELL_{key}_PYTHON: the {args.bench} environment's Python")
     env_file = args.env_file or os.environ.get(f"HEXASHELL_{key}_ENV") or None
     egl = args.egl if args.egl is not None else os.environ.get("HEXASHELL_EGL_DEVICE")
-    settings = settings_for(args.bench, args.task, args.config, args.set)
+    default_config = "benches-s2api-gpt-6.2-astra.yml" if args.bench == "libero_safety" else "benches.yml"
+    config = args.config or str(ROOT / "config" / default_config)
+    settings = settings_for(args.bench, args.task, config, args.set)
 
     from ..runtime.episode import Episode
 
@@ -178,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         summary.update({k: data.get(k) for k in ("task", "seed", "success", "step", "step_limit", "end", "turns",
                                                  "errors")})
         if args.bench == "libero_safety":
+            summary["violation_count"] = data.get("violation_count")
             summary["violation"] = data.get("violation")
     print(json.dumps(summary, ensure_ascii=False))
     return 0

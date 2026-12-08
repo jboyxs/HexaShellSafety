@@ -17,7 +17,7 @@ import json
 import os
 import time
 import traceback
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +82,8 @@ class Settings:
     skills: bool = False
     #: LIBERO-Safety physical track: include fixed robot safety guidance in the task card
     safety_guidance: bool = False
+    safety_continue: bool = False
+    safety_feedback: bool = False
     #: RoboDojo only: the wiki score ladder (prompts/ladders) in the task card.  Off under the Agent Track rules:
     #: the card has RoboDojo's official task text instead (card.py)
     ladder: bool = False
@@ -115,6 +117,8 @@ class Settings:
     #: a file of cells to run instead of asking the model (see runtime/script.py); {task}, {seed} and
     #: {layout} in the path are filled in per episode
     script: str = ""
+    #: Additional gateway headers, a YAML mapping or a JSON object in environment and CLI overrides.
+    api_headers: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_config(cls, cfg: dict[str, Any]) -> "Settings":
@@ -125,13 +129,21 @@ class Settings:
             env = os.environ.get("HEXASHELL_" + f.name.upper())
             if env is not None:
                 value = env
-            if value is None:
-                continue
-            kind = type(getattr(out, f.name))
-            if kind is bool and isinstance(value, str):
-                value = value.strip().lower() in ("1", "true", "yes", "on")
-            setattr(out, f.name, kind(value))
+            if value is not None:
+                out.set_value(f.name, value)
         return out
+
+    def set_value(self, name: str, value: Any) -> None:
+        kind = type(getattr(self, name))
+        if kind is bool and isinstance(value, str):
+            value = value.strip().lower() in ("1", "true", "yes", "on")
+        if name == "api_headers":
+            value = json.loads(value) if isinstance(value, str) else value
+            if not isinstance(value, dict) or not all(
+                isinstance(key, str) and isinstance(header, str) for key, header in value.items()
+            ):
+                raise ValueError("api_headers must map string names to string values")
+        setattr(self, name, kind(value))
 
     def api_key(self) -> str:
         path = Path(self.api_key_file).expanduser() if self.api_key_file else None
@@ -144,6 +156,18 @@ class Settings:
         if not key:
             raise RuntimeError(f"no API key: {path} does not exist and {self.api_key_env} is not set")
         return key
+
+    def make_gateway(self, *, log=None) -> Gateway:
+        clients = {"openai": Gateway, "responses": ResponsesGateway, "anthropic": AnthropicGateway}
+        if self.api not in clients:
+            raise ValueError(f"unknown api {self.api!r}: use openai, responses, or anthropic")
+        options = {"display": self.thinking_display} if self.api == "anthropic" else {
+            "use_env_proxy": self.use_env_proxy,
+        }
+        return clients[self.api](self.api_base, self.api_key(), self.model, reasoning_effort=self.reasoning_effort,
+                                 max_tokens=self.max_tokens, request_timeout_s=self.request_timeout_s,
+                                 stream=self.stream, log=log, ca_file=self.ca_file or None,
+                                 extra_headers=self.api_headers or None, **options)
 
 
 def play(bridge, info: dict[str, Any], cfg: dict[str, Any], result_dir: Path) -> None:
@@ -206,18 +230,8 @@ class Episode:
             from .script import ScriptGateway
 
             self.gateway = ScriptGateway(s.script.format(**session.labels()), log=self.rec.event)
-        elif s.api == "anthropic":
-            self.gateway = AnthropicGateway(s.api_base, s.api_key(), s.model, display=s.thinking_display,
-                                            reasoning_effort=s.reasoning_effort, max_tokens=s.max_tokens,
-                                            request_timeout_s=s.request_timeout_s, stream=s.stream, log=self.rec.event,
-                                            ca_file=s.ca_file or None)
-        elif s.api in ("openai", "responses"):
-            gateway = ResponsesGateway if s.api == "responses" else Gateway
-            self.gateway = gateway(s.api_base, s.api_key(), s.model, reasoning_effort=s.reasoning_effort,
-                                   max_tokens=s.max_tokens, request_timeout_s=s.request_timeout_s, stream=s.stream,
-                                   log=self.rec.event, ca_file=s.ca_file or None, use_env_proxy=s.use_env_proxy)
         else:
-            raise ValueError(f"unknown api {s.api!r}: use openai, responses, or anthropic")
+            self.gateway = s.make_gateway(log=self.rec.event)
         self.kernel = Kernel(self.rec.workspace, session.dispatch, cpu_s=s.cell_cpu_s, idle_s=s.cell_idle_s,
                              total_s=s.cell_total_s, proxy=session.proxy, log=self.rec.event)
         self.kernel.start()
@@ -425,6 +439,7 @@ class Episode:
         s = {f.name: getattr(self.s, f.name) for f in fields(self.s)}
         s.pop("api_key_file", None)
         s.pop("api_key_env", None)
+        s.pop("api_headers", None)
         if self.gateway is not None:
             s["sent"] = self.gateway.settings()  # what every request carried
         return s

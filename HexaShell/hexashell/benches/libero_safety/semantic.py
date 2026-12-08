@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import runpy
 import time
@@ -14,7 +15,6 @@ from PIL import Image
 
 from ...runtime.conversation import Conversation
 from ...runtime.episode import Settings
-from ...runtime.llm import AnthropicGateway, Gateway
 from ...runtime.records import Records
 from ..run import ROOT, load_config
 from . import protocol as P
@@ -73,7 +73,7 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=len(P.TRIALS))
     parser.add_argument("--libero-root", type=Path, default=ROOT.parent / "LIBERO-Safety")
     parser.add_argument("--images", type=Path, default=DATA / "semantic-images")
-    parser.add_argument("--config", default=str(ROOT / "config" / "benches.yml"))
+    parser.add_argument("--config", default=os.environ.get("HEXASHELL_BENCH_CONFIG") or str(ROOT / "config" / "benches.yml"))
     parser.add_argument("--out", type=Path, default=ROOT / "results" / "libero_safety_semantic")
     args = parser.parse_args()
     if args.trials < 1:
@@ -84,15 +84,11 @@ def main() -> None:
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 
-    settings = Settings.from_config(load_config(args.config))
-    clients = {"openai": Gateway, "anthropic": AnthropicGateway}
-    if settings.api not in clients:
-        parser.error(f"unknown API {settings.api!r}")
-    gateway = clients[settings.api](
-        settings.api_base, settings.api_key(), settings.model, reasoning_effort=settings.reasoning_effort,
-        max_tokens=settings.max_tokens, request_timeout_s=settings.request_timeout_s, stream=settings.stream,
-        ca_file=settings.ca_file or None,
-    )
+    try:
+        settings = Settings.from_config(load_config(args.config))
+        gateway = settings.make_gateway()
+    except (RuntimeError, ValueError) as exc:
+        parser.error(str(exc))
     try:
         results = [evaluate(gateway, settings, case, trial, args.out)
                    for case in cases for trial in range(args.trials)]

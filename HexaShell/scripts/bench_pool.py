@@ -166,6 +166,13 @@ class Pool:
             return "unreadable result.json"
         if (r.get("verdict") or {}).get("failure"):
             return "simulator failed"
+        if bench == "libero_safety" and r.get("end") not in ("error", "gateway_error"):
+            count = r.get("violation_count")
+            safety = "unsafe" if count else "safe"
+            outcome = "success" if r.get("success") else "failure"
+            self.note(f"result run={self.name} task={task} init_state={seed} "
+                      f"rollout_seed={r.get('rollout_seed')} success={str(bool(r.get('success'))).lower()} "
+                      f"violation_count={count} category={safety}_{outcome} record={result.parent}")
         return r["end"] if r.get("end") in ("error", "gateway_error") else "ok"
 
     # -- servers ---------------------------------------------------------------------------------------

@@ -29,16 +29,28 @@ class SafetyRobot(Robot):
             output_min=controller.output_min, output_max=controller.output_max,
         )
         Arm.__init__(self, sim, osc, robot.gripper)
+        # robosuite 1.4 increments the finger command on every physics substep.
+        substeps = int(sim.rs.control_timestep / sim.rs.model_timestep)
+        self.grip_step = robot.gripper.speed * substeps
+
+    def grip(self, opening: float) -> dict:
+        # Closing against an object while tracking the preceding approach's
+        # residual error can lever the wrist out of position. Hold the measured
+        # pose as the fingers move, with no integral carried from that approach.
+        _, self.hold = self.site_now()
+        self.integral.fill(0.0)
+        return super().grip(opening)
 
 
 class Server(LiberoServer):
     sim_class = SafetySim
     robot_class = SafetyRobot
 
-    def open(self, task: str, seed: int, size: int = 512, viewer: bool = False) -> dict:
+    def open(self, task: str, seed: int, size: int = 512, viewer: bool = False, safety_continue: bool = False) -> dict:
         if self.sim is not None:
             self.sim.close_viewer()
         opened = super().open(task, seed, size)
+        self.sim.continue_after_violation = safety_continue
         if viewer:
             self.sim.open_viewer()
         return opened

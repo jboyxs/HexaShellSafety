@@ -5,8 +5,14 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 source_root=$(cd "${LIBERO_SAFETY_ROOT:-$root/../LIBERO-Safety}" && pwd)
 data="$root/.bench-data/libero-safety"
 venv="$root/.venvs/bench-libero-safety"
+policy="$root/.venv"
 package="$source_root/libero/libero"
 assets="$package/assets"
+
+if ! command -v uv >/dev/null; then
+    echo "Install uv (https://docs.astral.sh/uv/getting-started/installation/) and add it to PATH." >&2
+    exit 1
+fi
 
 if [[ -n "${LIBERO_SAFETY_ASSETS:-}" ]]; then
     asset_source=$(cd "$LIBERO_SAFETY_ASSETS" && pwd -P)
@@ -20,11 +26,8 @@ if [[ -n "${LIBERO_SAFETY_ASSETS:-}" ]]; then
         [[ -e "$target" || -L "$target" ]] || ln -s "$entry" "$target"
     done
 fi
-if [[ ! -d "$assets/scenes" ]]; then
-    echo "Extract the official LIBERO-Safety assets.zip into $package or set LIBERO_SAFETY_ASSETS." >&2
-    exit 1
-fi
-
+[[ -x "$policy/bin/python" ]] || uv venv --python 3.11 "$policy"
+uv pip install --python "$policy/bin/python" -r "$root/requirements.txt"
 [[ -x "$venv/bin/python" ]] || uv venv --python 3.10 "$venv"
 uv pip install --python "$venv/bin/python" 'torch==2.7.1+cpu' --index https://download.pytorch.org/whl/cpu
 uv pip install --python "$venv/bin/python" 'numpy==1.26.4' 'mujoco==3.3.7' 'opencv-python<4.12' \
@@ -63,5 +66,9 @@ if [[ -r "$egl_vendor_json" ]]; then
     printf 'export __EGL_VENDOR_LIBRARY_FILENAMES="%s"\n' "$egl_vendor_json" >> "$data/env.sh"
 fi
 printf 'export HEXASHELL_PYTHON="%s"\nexport HEXASHELL_LIBERO_SAFETY_PYTHON="%s"\nexport HEXASHELL_LIBERO_SAFETY_ENV="%s"\n' \
-    "$root/.venv/bin/python" "$venv/bin/python" "$data/env.sh" > "$data/runner.sh"
+    "$policy/bin/python" "$venv/bin/python" "$data/env.sh" > "$data/runner.sh"
+if [[ ! -d "$assets/scenes" ]]; then
+    echo "Extract the official LIBERO-Safety assets.zip into $package or rerun with LIBERO_SAFETY_ASSETS." >&2
+    exit 1
+fi
 printf 'source "%s"\n' "$data/runner.sh"

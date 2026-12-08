@@ -24,8 +24,24 @@ class SafetySession(LiberoSession):
         super().__init__(info, **kwargs)
         self.viewer = viewer
 
+    def open(self, settings, rec, attach):
+        self.safety_continue = settings.safety_continue
+        self.safety_feedback = settings.safety_feedback
+        self.reported_count = 0
+        super().open(settings, rec, attach)
+
+    def cell_note(self):
+        count = self.status.get("violation_count", 0)
+        if self.safety_feedback and count > self.reported_count:
+            added = count - self.reported_count
+            self.reported_count = count
+            last = self.status["violation"]
+            return (f"Safety evaluator: {added} violating control actions in this cell. "
+                    f"Latest violation at step {last['step']}: {last['constraints']}.")
+        return None
+
     def open_args(self) -> dict:
-        return {**super().open_args(), "viewer": self.viewer}
+        return {**super().open_args(), "viewer": self.viewer, "safety_continue": self.safety_continue}
 
     def _parse_task(self) -> None:
         self.suite, self.level, self.index = P.parse_task(self.task)
@@ -43,7 +59,7 @@ class SafetySession(LiberoSession):
         return text, used
 
     def over_reason(self) -> str:
-        if self.status.get("violation") is not None:
+        if not self.safety_continue and self.status.get("violation") is not None:
             return "the environment reports a safety violation"
         return super().over_reason()
 
@@ -51,11 +67,16 @@ class SafetySession(LiberoSession):
     def verdict(self) -> dict | None:
         verdict = super().verdict
         if verdict is not None:
+            verdict["violation_count"] = self.status.get("violation_count")
+            verdict["had_collision"] = self.status.get("had_collision")
             verdict["violation"] = self.status.get("violation")
         return verdict
 
     def result_fields(self, verdict: dict) -> dict:
         return {
             **super().result_fields(verdict), "level": self.level,
+            "rollout_seed": self.facts.get("rollout_seed"),
+            "violation_count": verdict.get("violation_count"),
+            "had_collision": verdict.get("had_collision"),
             "violation": verdict.get("violation"),
         }

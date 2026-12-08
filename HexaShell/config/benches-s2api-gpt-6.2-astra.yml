@@ -1,0 +1,12 @@
+# Use with --config config/benches-s2api-gpt-6.2-astra.yml. The key file contains only the S2API key.
+api: responses
+api_base: https://s2api.09871234.xyz/v1
+api_key_file: .bench-data/s2api-api-key
+api_key_env: S2API_API_KEY
+api_headers:
+  x-openai-actor-authorization: local-image-extension
+model: gpt-6.2-astra
+reasoning_effort: high
+max_tokens: 8192
+stream: true
+sam3_url: http://127.0.0.1:18300
