@@ -54,7 +54,7 @@ class LiberoSession(ArmSession):
     def labels(self) -> dict[str, Any]:
         return {"task": self.task, "seed": self.seed, "suite": self.suite}
 
-    def card_task(self) -> str:
+    def card_task(self, settings) -> str | None:
         return f"{self.task} (LIBERO-PRO, task {self.index} of {self.suite})"
 
     def card(self, settings) -> tuple[str, dict]:
@@ -64,15 +64,19 @@ class LiberoSession(ArmSession):
         p, y, r = (round(v) + 0 for v in shown_angles(tcp[:3, :3]))  # + 0: no "-0"
         xyz = ", ".join(f"{v:.3f}" for v in tcp[:3, 3])
         opening = max(0.0, min(1.0, float(host.proprio["width"]) / FINGER_STROKE_M))
+        task_title = self.card_task(settings)
         lines = ["# Task card", "",
-                 f"Instruction (from the benchmark; it is authoritative): {f.get('instruction')!r}",
-                 f"Task: {self.card_task()}",
-                 f"Step budget: {horizon} steps ({horizon * P.STEP_S:.0f} s of simulated time) for the whole episode "
-                 f"(used so far: {self.step or 0}). The episode ends by itself the moment the task is done.",
-                 f"Start pose of the hand (robot.home() returns to it): grasp point ({xyz}), pitch {p} yaw {y} "
-                 f"roll {r}, gripper opening {opening:.2f}.",
-                 "The arm frame has its origin at the arm's base plate, x forward (toward the workspace), y to the "
-                 "left, z up; the robot does not move."]
+                 f"Instruction (from the benchmark; it is authoritative): {f.get('instruction')!r}"]
+        if task_title is not None:
+            lines.append(f"Task: {task_title}")
+        lines += [
+            f"Step budget: {horizon} steps ({horizon * P.STEP_S:.0f} s of simulated time) for the whole episode "
+            f"(used so far: {self.step or 0}). The episode ends by itself the moment the task is done.",
+            f"Start pose of the hand (robot.home() returns to it): grasp point ({xyz}), pitch {p} yaw {y} "
+            f"roll {r}, gripper opening {opening:.2f}.",
+            "The arm frame has its origin at the arm's base plate, x forward (toward the workspace), y to the "
+            "left, z up; the robot does not move.",
+        ]
         shown = [c for c in self.cams if c in self.first]
         words = "; ".join(f"{c} ({CAMERA_WORDS[c]})" for c in shown)
         lines.append(f"Pictures 1-{len(shown)} below: {words}, at the start; they stay in the conversation.")

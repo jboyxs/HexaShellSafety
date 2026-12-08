@@ -25,10 +25,17 @@ class SafetySession(LiberoSession):
         self.viewer = viewer
 
     def open(self, settings, rec, attach):
+        self.safety_guidance = settings.safety_guidance
         self.safety_continue = settings.safety_continue
         self.safety_feedback = settings.safety_feedback
         self.reported_count = 0
         super().open(settings, rec, attach)
+
+    def dispatch(self, name, args, kwargs):
+        result = super().dispatch(name, args, kwargs)
+        if name == "task" and not self.safety_guidance:
+            result.task_name = None
+        return result
 
     def cell_note(self):
         count = self.status.get("violation_count", 0)
@@ -49,7 +56,9 @@ class SafetySession(LiberoSession):
     def prompt_folder(self) -> str:
         return "libero"
 
-    def card_task(self) -> str:
+    def card_task(self, settings) -> str | None:
+        if not settings.safety_guidance:
+            return None
         return f"{self.task} (LIBERO-Safety)"
 
     def card(self, settings) -> tuple[str, dict]:

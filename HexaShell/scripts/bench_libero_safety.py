@@ -111,7 +111,8 @@ def write_atomic(path: Path, content: str) -> None:
 
 
 def run_all_tasks(args) -> None:
-    tasks = list(P.cases())
+    suites = [suite for suite in P.PHYSICAL_SUITES if suite in args.suites] if args.suites else None
+    tasks = list(P.cases(suites)) if suites else list(P.cases())
     names = {task: f"{args.name}_{task}" for task in tasks}
     if any(len(name) > 40 for name in names.values()):
         raise ValueError("use a shorter experiment prefix so per-task names fit in 40 characters")
@@ -130,6 +131,8 @@ def run_all_tasks(args) -> None:
         print(json.dumps(plan, indent=2))
         return
     out = ROOT / "results" / args.name
+    if suites:
+        out = out / ("suites-" + "+".join(suites))
     out.mkdir(parents=True, exist_ok=True)
     with (out / ".batch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -206,6 +209,8 @@ def main() -> None:
     parser.add_argument("--checkpoint", action="append", metavar="TRAINING_SEED=MODEL_ID")
     parser.add_argument("--task", help="one physical task, three concurrent Astra rollout seeds (35,36,37)")
     parser.add_argument("--all-tasks", action="store_true", help="resume all physical tasks and aggregate both conditions")
+    parser.add_argument("--suites", nargs="+", choices=P.PHYSICAL_SUITES,
+                        help="with --all-tasks, evaluate and aggregate only these suites")
     parser.add_argument("--compare", action="store_true", help="run paired guided and unguided conditions")
     parser.add_argument("--slots", default="0", help="comma-separated GPU slots passed to bench_pool.py")
     modes = parser.add_mutually_exclusive_group()
@@ -216,6 +221,8 @@ def main() -> None:
         parser.error("name must be 1–40 letters, digits, underscores or hyphens, starting with a letter or digit")
     if not re.fullmatch(r"[0-9]+(?:,[0-9]+)*", args.slots):
         parser.error("--slots must be a comma-separated list of GPU indexes")
+    if args.suites and not args.all_tasks:
+        parser.error("--suites requires --all-tasks")
 
     out = ROOT / "results" / args.name
     plan_path = out / "plan.json"
