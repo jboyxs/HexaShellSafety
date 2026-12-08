@@ -23,7 +23,7 @@ from dataclasses import fields
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BENCHES = ("robocasa", "libero", "robotwin", "liberopro2", "simple", "dexjoco_x")
+BENCHES = ("robocasa", "libero", "robotwin", "liberopro2", "simple", "dexjoco_x", "libero_safety")
 
 
 def bench_defaults(bench: str, task: str) -> dict:
@@ -33,6 +33,11 @@ def bench_defaults(bench: str, task: str) -> dict:
         return {"max_turns": P.REPLIES[P.task_set(task)], "budget_s": P.EPISODE_S, "ladder": False}
     if bench == "libero":
         from .libero import protocol as P
+
+        P.parse_task(task)
+        return {"max_turns": P.REPLIES, "budget_s": P.EPISODE_S, "ladder": False}
+    if bench == "libero_safety":
+        from .libero_safety import protocol as P
 
         P.parse_task(task)
         return {"max_turns": P.REPLIES, "budget_s": P.EPISODE_S, "ladder": False}
@@ -60,7 +65,7 @@ def bench_defaults(bench: str, task: str) -> dict:
 
 
 def make_session(bench: str, task: str, seed: int, *, python: str, env_file: str | None, egl: str | None,
-                 split: str | None = None):
+                 split: str | None = None, viewer: bool = False):
     if split and bench != "robocasa":
         raise ValueError(f"--split is RoboCasa's; {bench} has one test set")
     if bench == "robocasa":
@@ -73,6 +78,11 @@ def make_session(bench: str, task: str, seed: int, *, python: str, env_file: str
 
         return LiberoSession({"task_name": task, "eval_seed": seed}, python=python, env_file=env_file,
                              egl_device=egl)
+    if bench == "libero_safety":
+        from .libero_safety.session import SafetySession
+
+        return SafetySession({"task_name": task, "eval_seed": seed}, python=python, env_file=env_file,
+                             egl_device=egl, viewer=viewer)
     if bench == "robotwin":
         from .robotwin.session import RoboTwinSession
 
@@ -135,12 +145,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--python", default=None, help="the benchmark's Python")
     ap.add_argument("--env-file", default=None)
     ap.add_argument("--egl", default=None, help="GPU index for rendering")
+    ap.add_argument("--viewer", action="store_true", help="open the interactive MuJoCo viewer for LIBERO-Safety")
     ap.add_argument("--sim-socket", default=None,
                     help="play on the warm simulator server at this unix socket (python -m hexashell.benches.daemon)")
     ap.add_argument("--split", default=None,
                     help="RoboCasa's kitchens: pretrain50 (default) or pretrain ($HEXASHELL_ROBOCASA_SPLIT)")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
     args = ap.parse_args(argv)
+    if args.viewer and args.bench != "libero_safety":
+        ap.error("--viewer requires --bench libero_safety")
 
     key = args.bench.upper()
     python = args.python or os.environ.get(f"HEXASHELL_{key}_PYTHON")
@@ -153,7 +166,8 @@ def main(argv: list[str] | None = None) -> int:
     from ..runtime.episode import Episode
 
     split = args.split or os.environ.get(f"HEXASHELL_{key}_SPLIT") or None
-    session = make_session(args.bench, args.task, args.seed, python=python, env_file=env_file, egl=egl, split=split)
+    session = make_session(args.bench, args.task, args.seed, python=python, env_file=env_file, egl=egl, split=split,
+                           viewer=args.viewer)
     session.sim_socket = args.sim_socket or None
     episode = Episode(session, settings, Path(args.out))
     episode.run()
@@ -163,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
         data = json.loads(result.read_text())
         summary.update({k: data.get(k) for k in ("task", "seed", "success", "step", "step_limit", "end", "turns",
                                                  "errors")})
+        if args.bench == "libero_safety":
+            summary["violation"] = data.get("violation")
     print(json.dumps(summary, ensure_ascii=False))
     return 0
 

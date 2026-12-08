@@ -28,6 +28,8 @@ export HEXASHELL_ROBOCASA_PYTHON=/path/to/HexaShell/.venvs/bench-robocasa/bin/py
 export HEXASHELL_ROBOCASA_ENV=/path/to/HexaShell/.venvs/bench-robocasa/bench-env.sh
 export HEXASHELL_LIBERO_PYTHON=/path/to/HexaShell/.venvs/bench-libero/bin/python
 export HEXASHELL_LIBERO_ENV=/path/to/HexaShell/.bench-data/libero-pro/env.sh
+export HEXASHELL_LIBERO_SAFETY_PYTHON=/path/to/HexaShell/.venvs/bench-libero-safety/bin/python
+export HEXASHELL_LIBERO_SAFETY_ENV=/path/to/HexaShell/.bench-data/libero-safety/env.sh
 export HEXASHELL_ROBOTWIN_PYTHON=/path/to/HexaShell/.venvs/bench-robotwin/bin/python
 export HEXASHELL_ROBOTWIN_ENV=/path/to/HexaShell/.bench-data/robotwin/env.sh
 # RoboCasa's kitchens: pretrain (RoboCasa's official evaluation split) or pretrain50 (the default when unset)

@@ -4,12 +4,16 @@
 # ones, 2 h); the values here override them, HEXASHELL_<NAME> variables override these, and
 # --set NAME=VALUE overrides all.  Machine paths are not here: see hexashell/benches/run.py.
 
-# An OpenAI-compatible chat endpoint.  The key is read from api_key_file when it exists, else from
-# $OPENAI_API_KEY; it never reaches the process that runs the model's code nor the simulator.
-api_base: https://api.example.com/v1
-api_key_file: ~/.config/hexashell/api-key
-model: gpt-6-astra
+# DeepSeek's official OpenAI-compatible endpoint. The key file is relative to the project root.
+# If the file is absent, read $DEEPSEEK_API_KEY.
+api: openai
+api_base: https://api.deepseek.com
+api_key_file: .bench-data/deepseek-api-key
+api_key_env: DEEPSEEK_API_KEY
+model: deepseek-flash
+# Thinking with tools requires DeepSeek's reasoning_content history on every subsequent request.
 reasoning_effort: high
+history_reasoning: true
 max_tokens: 8192
 stream: true
 # whether skills/<bench>/<task>.md is added to the card (the system prompt is prompts/<bench>/)

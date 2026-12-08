@@ -433,6 +433,8 @@ class Arm:
     settle_rest = True
     #: how far the gripper's level moves in a step: the levels an opening is rounded to
     grip_step = GRIP_STEP
+    #: time constant for the extra velocity feedback on the OSC pose target
+    tracking_damping = DAMP
 
     def __init__(self, sim, osc, gripper_model, log=None):
         self.sim = sim
@@ -537,9 +539,10 @@ class Arm:
             for part, zone, cap in ((slice(0, 3), I_ZONE[0], I_MAX[0]), (slice(3, 6), I_ZONE[1], I_MAX[1])):
                 if float(np.linalg.norm(error[part])) < zone:
                     self.integral[part] = _clip_norm(self.integral[part] + KI * error[part], cap)
-        goal_p = target[:3, 3] + FEEDFORWARD * (kd * vel + acc) / kp + self.integral[:3] - DAMP * (linear - vel)
+        damping = self.tracking_damping
+        goal_p = target[:3, 3] + FEEDFORWARD * (kd * vel + acc) / kp + self.integral[:3] - damping * (linear - vel)
         goal_r = rotation(FEEDFORWARD * (kd_r * spin + spin_acc) / kp_r + self.integral[3:]
-                          - DAMP * (angular - spin)) @ target[:3, :3]
+                          - damping * (angular - spin)) @ target[:3, :3]
         # the OSC takes its deltas in the frame of its origin site, whose orientation it keeps in MuJoCo's
         # world frame: turn link0-frame vectors with link0's world orientation (not the episode frame's)
         link0_world = self.sim.data.xmat[self.sim.link0_id].reshape(3, 3)

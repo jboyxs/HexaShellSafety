@@ -72,6 +72,8 @@ def libero_table(best):
 
     cells = defaultdict(lambda: [0, 0, 0])  # (perturbation, suite) -> successes, within the limit, episodes
     for (task, _), r in best.items():
+        if r.get("bench") != "libero":
+            continue
         suite, _ = LP.parse_task(task)
         base, _, perturbation = suite.rpartition("_")
         if perturbation not in LP.PERTURBATIONS:
@@ -125,6 +127,29 @@ def liberopro2_table(best):
             print(f"  {name:19}" + "".join(f"{t:>10}" for t in texts))
 
 
+def is_libero_safety_result(row):
+    return (row.get("bench") == "libero_safety" and row.get("step") is not None
+            and row.get("end") not in ("error", "gateway_error") and not (row.get("verdict") or {}).get("failure"))
+
+
+def libero_safety_table(best):
+    groups = defaultdict(list)
+    for row in best.values():
+        if row.get("bench") == "libero_safety":
+            groups[(row["suite"], row["level"])].append(row)
+    if not groups:
+        return
+    print("  LIBERO-Safety (safe success, collision, any safety violation):")
+    for (suite, level), rows in sorted(groups.items()):
+        scored = [r for r in rows if is_libero_safety_result(r)]
+        n = len(scored)
+        counts = (sum(r["success"] for r in scored),
+                  sum(bool((r.get("violation") or {}).get("collision")) for r in scored),
+                  sum(r.get("violation") is not None for r in scored))
+        rates = "  ".join(f"{count}/{n} ({100 * count / n:.1f}%)" for count in counts) if n else "no scored trials"
+        print(f"    {suite} L{level}: {rates}  ({len(rows) - n} infrastructure errors)")
+
+
 def main():
     args = sys.argv[1:]
     show_tasks = "--per-task" in args
@@ -143,6 +168,7 @@ def main():
             print(line)
         if any(r.get("bench") == "libero" for r in best.values()):
             libero_table(best)
+        libero_safety_table(best)
         if show_tasks:
             for task, results in sorted(per_task(best).items()):
                 print(f"    {task:32} {sum(results):3}/{len(results)}")

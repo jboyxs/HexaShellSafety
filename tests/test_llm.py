@@ -8,6 +8,8 @@ import json
 import threading
 import time
 
+import numpy as np
+
 from hexashell.runtime import llm
 
 SSE, JSON = "text/event-stream; charset=utf-8", "application/json"
@@ -86,6 +88,21 @@ WHOLE = [json.dumps({"choices": [{"index": 0, "finish_reason": "tool_calls", "me
 def _same(a: llm.Reply, b: llm.Reply) -> None:
     assert (a.text, a.calls, a.finish_reason, a.usage, a.reasoning) == \
         (b.text, b.calls, b.finish_reason, b.usage, b.reasoning)
+
+
+def test_deepseek_replays_reasoning_content_with_tool_results():
+    gateway = llm.Gateway("https://api.deepseek.com", "k", "deepseek-flash", reasoning_effort="low")
+    assistant = {"role": "assistant", "content": "", "reasoning": "plan", "tool_calls": CALLS[:1]}
+    result = {"role": "tool", "tool_call_id": "call_a", "content": "1"}
+    try:
+        body = gateway.body([assistant, result], [])
+    finally:
+        gateway.close()
+    assert body["messages"] == [
+        {"role": "assistant", "content": "", "reasoning_content": "plan", "tool_calls": CALLS[:1]},
+        result,
+    ]
+    assert assistant["reasoning"] == "plan"
 
 
 def test_streamed_reply_equals_whole_reply():
@@ -180,6 +197,47 @@ def _events(*events) -> list[bytes]:
     text = "".join(f"event: {e['type']}\ndata: {json.dumps(e, ensure_ascii=False)}\n\n" for e in events)
     raw = text.encode("utf-8")
     return [raw[i:i + 7] for i in range(0, len(raw), 7)]
+
+
+def test_responses_replays_images_and_tool_results():
+    from hexashell.runtime.conversation import Conversation
+    from hexashell.runtime.episode import TOOLS
+    from hexashell.runtime.responses import ResponsesGateway
+
+    reasoning = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "encrypted"}
+    call = {"type": "function_call", "id": "fc_1", "call_id": "call_a", "status": "completed",
+            "name": "python", "arguments": '{"code":"print(robot.state())"}'}
+    completed = {"status": "completed", "model": "gpt-6.2-sol", "output": [reasoning, call],
+                 "usage": {"input_tokens": 35, "output_tokens": 19, "output_tokens_details": {"reasoning_tokens": 9}}}
+    incomplete = {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                  "output": [dict(call, status="incomplete", arguments='{"code"')]}
+    fake = FakeGateway()
+    gateway = ResponsesGateway(fake.url, "k", "gpt-6.2-sol")
+    try:
+        fake.script[:] = [(200, SSE, _events({"type": "response.completed", "response": completed})),
+                          (200, JSON, [json.dumps(incomplete).encode()])]
+        conv = Conversation("Rules")
+        image = conv.picture(np.zeros((8, 8, 3), dtype=np.uint8), "agentview", pinned=True)
+        conv.user("Task", [image])
+        reply = gateway.ask(conv.wire(), TOOLS, deadline=time.monotonic() + 30)
+        assert gateway.url == fake.url + "/responses"
+        assert reply.calls[0]["id"] == "call_a" and reply.usage["reasoning"] == 9
+        body = fake.bodies[0]
+        assert body["input"][0] == {"role": "developer", "content": "Rules"}
+        assert body["input"][1]["content"][-1]["image_url"].startswith("data:image/jpeg;base64,")
+        assert body["tools"][0]["name"] == "python" and body["reasoning"] == {"effort": "high"}
+        assert body["max_output_tokens"] == 8192 and body["store"] is False
+
+        conv.assistant(reply.text, reply.calls, reply.raw_message["_blocks"])
+        conv.tool("call_a", "The gripper is open.")
+        reply = gateway.ask(conv.wire(), TOOLS, deadline=time.monotonic() + 30)
+        assert fake.bodies[1]["input"][-3:] == [reasoning, call, {
+            "type": "function_call_output", "call_id": "call_a", "output": "The gripper is open."}]
+        assert "encrypted_content" not in json.dumps(conv.for_record())
+        assert reply.finish_reason == "length" and not reply.calls
+    finally:
+        gateway.close()
+        fake.close()
 
 
 CLAUDE_STREAM = _events(

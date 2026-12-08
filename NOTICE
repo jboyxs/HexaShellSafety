@@ -60,6 +60,10 @@ LIBERO and LIBERO-PRO (MIT License)
   - the step limits of the test (OFFICIAL_STEPS of hexashell/benches/libero/protocol.py) and its
     10 settling steps are those of LIBERO-PRO's own evaluation.
 
+LIBERO-Safety (Apache License 2.0, https://github.com/LIBERO-SAFETY/LIBERO-Safety)
+  - hexashell/benches/libero_safety uses its task registry, initial states, simulator and safety
+    predicates from a separate checkout, and can use the static images published on its project page.
+
 LIBERO-Pro 2.0 (https://github.com/LIBERO-Pro-Team/LIBERO-Pro2.0, arXiv 2610.24587; its evaluation
 bundle, the Hugging Face dataset zhouxueyang/LIBERO-Pro2.0-Eval, builds on LIBERO and LIBERO-PRO)
   - hexashell/benches/liberopro2 runs its 339 task instances, controller, cameras and goal checks

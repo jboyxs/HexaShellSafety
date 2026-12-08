@@ -1,7 +1,7 @@
 """Chat requests to an OpenAI-compatible gateway (``/chat/completions`` with tools), or to an
 Anthropic Messages endpoint for Claude (``AnthropicGateway``, at the end of this file).
 
-The client never reads proxy settings from the environment.  Failures are sorted three ways:
+The client only reads proxy settings from the environment when explicitly enabled. Failures are sorted three ways:
 
 * rate limited (429): waited out with a growing pause; does not count as a failed attempt;
 * out of credit (403 billing error): waited out too, for at most BILLING_WAIT seconds - the account
@@ -30,6 +30,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -83,7 +84,8 @@ class Gateway:
 
     def __init__(self, base_url: str, api_key: str, model: str, *, reasoning_effort: str | None = "high",
                  max_tokens: int | None = 8192, request_timeout_s: float = 900.0, retries: int = 10,
-                 stream: bool = True, log: Callable[[dict], None] | None = None, ca_file: str | None = None):
+                 stream: bool = True, log: Callable[[dict], None] | None = None, ca_file: str | None = None,
+                 use_env_proxy: bool = False):
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model = model
         self.reasoning_effort = reasoning_effort
@@ -97,7 +99,7 @@ class Gateway:
         verify = ssl.create_default_context(cafile=str(Path(ca_file).expanduser())) if ca_file else True
         self._http = httpx.Client(
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            timeout=None, trust_env=False, verify=verify)
+            timeout=None, trust_env=use_env_proxy, verify=verify)
 
     def close(self) -> None:
         self._http.close()
@@ -108,6 +110,12 @@ class Gateway:
                 "tool_choice": "auto", "request_timeout_s": self.request_timeout_s, "stream": self.stream}
 
     def body(self, messages: list[dict], tools: list[dict]) -> dict[str, Any]:
+        if urlsplit(self.url).hostname == "api.deepseek.com":
+            # Thinking-mode tool history on DeepSeek uses reasoning_content instead of reasoning.
+            messages = [dict(message) for message in messages]
+            for message in messages:
+                if message.get("role") == "assistant" and "reasoning" in message:
+                    message["reasoning_content"] = message.pop("reasoning")
         body: dict[str, Any] = {"model": self.model, "messages": messages}
         if tools:
             body.update(tools=tools, tool_choice="auto")

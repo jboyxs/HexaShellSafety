@@ -75,7 +75,7 @@ START_LIMIT = 3600.0
 #: how long a GPU's check may take (s); one that takes longer finds the GPU unfit
 CHECK_LIMIT = 180.0
 #: the benchmarks whose environment can check a GPU (MuJoCo with PyOpenGL), in the order tried
-CHECKERS = ("libero", "robocasa", "dexjoco_x")
+CHECKERS = ("libero", "robocasa", "dexjoco_x", "libero_safety")
 #: outcomes after which the slot's server is started again (a retry gets a fresh one)
 SUSPECT = ("simulator failed", "error", "no record", "no result.json", "unreadable result.json")
 

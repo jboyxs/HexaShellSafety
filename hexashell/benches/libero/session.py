@@ -32,12 +32,16 @@ class LiberoSession(ArmSession):
     proxy = "hexashell.benches.libero.proxy"
     server_module = "hexashell.benches.libero.server"
     host_class = LiberoHost
+    supports_skills = True
 
     def __init__(self, info: dict[str, Any], *, python: str, env_file: str | None = None,
                  egl_device: str | None = None, size: int = P.IMAGE_SIZE):
         super().__init__(info, python=python, env_file=env_file, egl_device=egl_device, size=size)
         self.task = str(info["task_name"])
         self.seed = int(info["eval_seed"])
+        self._parse_task()
+
+    def _parse_task(self) -> None:
         self.suite, self.index = P.parse_task(self.task)
 
     def open_args(self) -> dict[str, Any]:
@@ -50,6 +54,9 @@ class LiberoSession(ArmSession):
     def labels(self) -> dict[str, Any]:
         return {"task": self.task, "seed": self.seed, "suite": self.suite}
 
+    def card_task(self) -> str:
+        return f"{self.task} (LIBERO-PRO, task {self.index} of {self.suite})"
+
     def card(self, settings) -> tuple[str, dict]:
         f, host = self.facts, self.host
         horizon = int(f.get("horizon") or P.official_steps(self.task))
@@ -59,7 +66,7 @@ class LiberoSession(ArmSession):
         opening = max(0.0, min(1.0, float(host.proprio["width"]) / FINGER_STROKE_M))
         lines = ["# Task card", "",
                  f"Instruction (from the benchmark; it is authoritative): {f.get('instruction')!r}",
-                 f"Task: {self.task} (LIBERO-PRO, task {self.index} of {self.suite})",
+                 f"Task: {self.card_task()}",
                  f"Step budget: {horizon} steps ({horizon * P.STEP_S:.0f} s of simulated time) for the whole episode "
                  f"(used so far: {self.step or 0}). The episode ends by itself the moment the task is done.",
                  f"Start pose of the hand (robot.home() returns to it): grasp point ({xyz}), pitch {p} yaw {y} "
@@ -70,7 +77,7 @@ class LiberoSession(ArmSession):
         words = "; ".join(f"{c} ({CAMERA_WORDS[c]})" for c in shown)
         lines.append(f"Pictures 1-{len(shown)} below: {words}, at the start; they stay in the conversation.")
         used = {"task": self.task, "skill": False}
-        if settings.skills:
+        if self.supports_skills and settings.skills:
             text = skill(self.task)
             if text:
                 lines += ["", "## Notes for this task", "", text]

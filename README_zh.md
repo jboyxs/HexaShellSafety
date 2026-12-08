@@ -756,6 +756,8 @@ $HEXASHELL_PYTHON -m hexashell.benches.run --bench dexjoco_x --task hammer_nail 
 RoboColiseum 第一赛季、RoboTwin 2.0、LIBERO-Pro 2.0 和 LIBERO-PRO 的运行方法、协议和我们的结果见
 [docs/more_results_zh.md](docs/more_results_zh.md)。
 
+LIBERO-Safety 的仿真环境、批量评分和语义安全评测方法见 [运行 LIBERO-Safety](docs/libero_safety_zh.md)。
+
 <a id="real-robots"></a>
 
 ## 真实机器人

@@ -60,6 +60,7 @@ def test_conversation_window():
     dropped = conv.trim()
     assert dropped == [4, 5, 6, 7], dropped  # oldest unpinned, down to 4 live
     assert conv.live_counts()[0] == 4
+    assert [[p.number for p in group] for group in conv.picture_messages()] == [[1, 2, 3], [8]]
     wire = conv.wire()
     assert all("_picture" not in json.dumps(m) for m in wire)
     flat = json.dumps(wire)
@@ -306,6 +307,12 @@ def test_scripted_episode():
     # what the model saw: the card with its pictures, results with footers
     last = seen[-1]
     assert last[0]["role"] == "system" and "# Task card" in json.dumps(last[1])
+    agent_input = json.loads((folder / "agent_input.json").read_text())
+    files = [p["file"] for group in agent_input["pictures"] for p in group]
+    assert agent_input["turn"] == len(seen)
+    assert files == [f"pictures/{pic}" for pic in pics]
+    assert len(files) == sum(part["type"] == "image_url" for msg in last if isinstance(msg["content"], list)
+                             for part in msg["content"])
     tool_texts = [m["content"] for m in last if m["role"] == "tool"]
     assert all("— step" in t for t in tool_texts), tool_texts
     shutil.rmtree(folder.parent)

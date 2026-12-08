@@ -29,6 +29,7 @@ from . import card as cards
 from .conversation import Conversation
 from .llm import AnthropicGateway, Gateway, GatewayError
 from .records import Records
+from .responses import ResponsesGateway
 from .session import Session
 
 #: Longest tool result kept in the conversation (characters); the middle of a longer one is cut.
@@ -64,18 +65,23 @@ NUDGE = ("The episode is still running, so the task is not complete yet (it ends
 
 @dataclass
 class Settings:
-    #: "openai" (chat completions) or "anthropic" (Messages API, for Claude)
+    #: "openai" (Chat Completions), "responses" (Responses API), or "anthropic" (Messages API)
     api: str = "openai"
     api_base: str = "https://api.example.com/v1"
     api_key_file: str = "~/.config/hexashell/api-key"
+    api_key_env: str = "OPENAI_API_KEY"
     #: a private CA for the gateway's certificate (empty: the usual ones)
     ca_file: str = ""
+    #: OpenAI-compatible gateways: allow httpx to use environment proxy settings
+    use_env_proxy: bool = False
     model: str = "gpt-6-astra"
     reasoning_effort: str = "high"
     #: Anthropic only: what the thinking blocks show ("summarized" or "omitted")
     thinking_display: str = "summarized"
     max_tokens: int = 8192
     skills: bool = False
+    #: LIBERO-Safety physical track: include fixed robot safety guidance in the task card
+    safety_guidance: bool = False
     #: RoboDojo only: the wiki score ladder (prompts/ladders) in the task card.  Off under the Agent Track rules:
     #: the card has RoboDojo's official task text instead (card.py)
     ladder: bool = False
@@ -101,10 +107,8 @@ class Settings:
     request_timeout_s: float = 900.0
     #: stream the replies (the gateway allows each user only a few non-streaming requests a minute)
     stream: bool = True
-    #: only for a self-hosted Qwen on vLLM (api openai): send each reply's reasoning back with it in the
-    #: history (a "reasoning" key, which vLLM hands to the chat template as reasoning_content), as a model
-    #: trained on whole conversations with their thinking expects.  Off by default; keep it off for
-    #: gpt-6-astra and other hosted models (only short reasoning titles, unused; a gateway may refuse the key).
+    #: Replay reasoning in Chat Completions history for backends that require it, such as DeepSeek
+    #: with tool calls or a self-hosted Qwen on vLLM.
     history_reasoning: bool = False
     #: motion speed profile (motion/ik.py SPEEDS): "v1" every action at the end limits, as in R0
     motion: str = "v1"
@@ -132,10 +136,13 @@ class Settings:
     def api_key(self) -> str:
         path = Path(self.api_key_file).expanduser() if self.api_key_file else None
         if path is not None and path.exists():
-            return path.read_text().strip()
-        key = os.environ.get("OPENAI_API_KEY", "").strip()
+            key = path.read_text().strip()
+            if not key:
+                raise RuntimeError(f"API key file is empty: {path}")
+            return key
+        key = os.environ.get(self.api_key_env, "").strip()
         if not key:
-            raise RuntimeError(f"no API key: {path} does not exist and OPENAI_API_KEY is not set")
+            raise RuntimeError(f"no API key: {path} does not exist and {self.api_key_env} is not set")
         return key
 
 
@@ -204,12 +211,13 @@ class Episode:
                                             reasoning_effort=s.reasoning_effort, max_tokens=s.max_tokens,
                                             request_timeout_s=s.request_timeout_s, stream=s.stream, log=self.rec.event,
                                             ca_file=s.ca_file or None)
-        elif s.api == "openai":
-            self.gateway = Gateway(s.api_base, s.api_key(), s.model, reasoning_effort=s.reasoning_effort,
+        elif s.api in ("openai", "responses"):
+            gateway = ResponsesGateway if s.api == "responses" else Gateway
+            self.gateway = gateway(s.api_base, s.api_key(), s.model, reasoning_effort=s.reasoning_effort,
                                    max_tokens=s.max_tokens, request_timeout_s=s.request_timeout_s, stream=s.stream,
-                                   log=self.rec.event, ca_file=s.ca_file or None)
+                                   log=self.rec.event, ca_file=s.ca_file or None, use_env_proxy=s.use_env_proxy)
         else:
-            raise ValueError(f"unknown api {s.api!r}: use openai or anthropic")
+            raise ValueError(f"unknown api {s.api!r}: use openai, responses, or anthropic")
         self.kernel = Kernel(self.rec.workspace, session.dispatch, cpu_s=s.cell_cpu_s, idle_s=s.cell_idle_s,
                              total_s=s.cell_total_s, proxy=session.proxy, log=self.rec.event)
         self.kernel.start()
@@ -240,6 +248,13 @@ class Episode:
             if dropped:
                 self.rec.event({"kind": "pictures_dropped", "numbers": dropped, "total": self.conv.dropped,
                                 "thinking_cleared": self.conv.thinking_cleared})
+            self.rec.write_json("agent_input.json", {
+                "turn": self.turns + 1,
+                "pictures": [
+                    [{"number": pic.number, "file": pic.file, "caption": pic.caption} for pic in group]
+                    for group in self.conv.picture_messages()
+                ],
+            })
             try:
                 reply = self.gateway.ask(self.conv.wire(), self.tools, deadline=self.deadline,
                                          stop=lambda: self.session.over)
@@ -409,6 +424,7 @@ class Episode:
     def _settings_record(self) -> dict[str, Any]:
         s = {f.name: getattr(self.s, f.name) for f in fields(self.s)}
         s.pop("api_key_file", None)
+        s.pop("api_key_env", None)
         if self.gateway is not None:
             s["sent"] = self.gateway.settings()  # what every request carried
         return s

@@ -8,6 +8,7 @@ PyYAML==6.0.3
 websockets==17.3
 msgpack==1.2.3
 # tests
+msgpack-numpy==0.4.8
 pytest==9.1.1
 
 # The SAM3 service (services/sam3_server.py; it may run from the same environment): torch 2.7 with

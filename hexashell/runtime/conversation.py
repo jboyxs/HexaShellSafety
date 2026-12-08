@@ -79,8 +79,8 @@ class Conversation:
 
     def assistant(self, text: str, calls: list[dict[str, Any]], blocks: list[dict[str, Any]] | None = None,
                   reasoning: str | None = None) -> None:
-        """``blocks``: the reply's content blocks from an Anthropic gateway (thinking with its signature,
-        text, tool calls), sent back unchanged with every later request.  ``reasoning``: the reply's
+        """``blocks``: the reply's native Messages or Responses items, replayed with later requests.
+        ``reasoning``: the reply's
         thinking from an OpenAI-compatible gateway, sent back as the message's ``reasoning``."""
         message: dict[str, Any] = {"role": "assistant", "content": text or ""}
         if reasoning:
@@ -98,6 +98,17 @@ class Conversation:
     def live_counts(self) -> tuple[int, int]:
         """(pictures, bytes of their data URIs) still in the conversation."""
         return len(self._live), sum(self.pictures[n].wire_size for n in self._live)
+
+    def picture_messages(self) -> list[list[Picture]]:
+        """The picture attachments still present, grouped by their original message."""
+        groups = []
+        for message in self.messages:
+            parts = message.get("content")
+            if isinstance(parts, list):
+                pictures = [self.pictures[p["_picture"]] for p in parts if "_picture" in p]
+                if pictures:
+                    groups.append(pictures)
+        return groups
 
     def trim(self) -> list[int]:
         """Drop the oldest unpinned pictures when the window is over its limits; their numbers."""
@@ -170,5 +181,7 @@ class Conversation:
                     else:
                         parts.append({k: v for k, v in p.items() if not k.startswith("_")})
                 message["content"] = parts
+            if "_blocks" in message:
+                message = {**message, "_blocks": [b for b in message["_blocks"] if b.get("type") != "reasoning"]}
             out.append(message)
         return out

@@ -65,6 +65,14 @@ def make(bddl: str, steps: int, size: int = P.IMAGE_SIZE):
 class LiberoSim:
     """One task's environment; ``reset(seed)`` starts an episode."""
 
+    settle_steps = P.SETTLE_STEPS
+    settle_action = SETTLE_ACTION
+    grip_site = GRIP_SITE
+    finger_joints = FINGER_JOINTS
+    site_to_tool = SITE_TO_TOOL
+    finger_pads = A.PANDA_PADS
+    hand_body = A.PANDA_HAND
+
     def __init__(self, task: str, size: int = P.IMAGE_SIZE):
         self.suite, self.index = P.parse_task(task)
         self.task = task
@@ -97,35 +105,39 @@ class LiberoSim:
                 continue
         else:
             raise RuntimeError(f"LIBERO could not place the fixtures in {RESET_TRIES} tries")
-        init = P.init_index(seed, len(self.init_states))
+        init = self.init_index(seed)
         env.set_init_state(self.init_states[init])
         self.model = self.rs.sim.model._model
         self.data = self.rs.sim.data._data
-        for _ in range(P.SETTLE_STEPS):
-            env.step(np.array(SETTLE_ACTION))
+        for _ in range(self.settle_steps):
+            env.step(np.array(self.settle_action))
         self.steps = 0
         self.success = False
         self.drawn = False
         self.to_start = np.linalg.inv(self.body_world(BASE_BODY))
         self._ids()
-        A.check_tool_axes(self.model, self.data, self.site_id, SITE_TO_TOOL)
+        A.check_tool_axes(self.model, self.data, self.site_id, self.site_to_tool,
+                          pads=self.finger_pads, hand=self.hand_body)
         self.facts = {
             "task": self.task, "suite": self.suite, "task_index": self.index, "seed": seed, "init_state": init,
             "instruction": str(self.info.language).strip(), "task_label": str(self.info.name),
             "robot": type(self.rs.robots[0].robot_model).__name__, "horizon": self.horizon, "step_s": P.STEP_S,
-            "settle_steps": P.SETTLE_STEPS,
+            "settle_steps": self.settle_steps,
         }
         return self.facts
+
+    def init_index(self, seed: int) -> int:
+        return P.init_index(seed, len(self.init_states))
 
     def _ids(self) -> None:
         import mujoco
 
         m = self.model
-        self.site_id = m.site(GRIP_SITE).id
+        self.site_id = m.site(self.grip_site).id
         self.link0_id = m.body(ARM_BASE_BODY).id
         self.shoulder_id = m.body(SHOULDER_BODY).id
-        self.finger_qpos = [int(m.jnt_qposadr[m.joint(j).id]) for j in FINGER_JOINTS]
-        self.finger_dof = [int(m.jnt_dofadr[m.joint(j).id]) for j in FINGER_JOINTS]
+        self.finger_qpos = [int(m.jnt_qposadr[m.joint(j).id]) for j in self.finger_joints]
+        self.finger_dof = [int(m.jnt_dofadr[m.joint(j).id]) for j in self.finger_joints]
         self.cam_ids = {cam: m.camera(name).id for cam, name in P.CAMERAS.items()}
         robot = []
         for g in range(m.ngeom):
@@ -178,7 +190,7 @@ class LiberoSim:
     def tcp(self) -> np.ndarray:
         """The grasp point with the tool axes, arm frame."""
         pose = self.site_pose()
-        pose[:3, :3] = pose[:3, :3] @ SITE_TO_TOOL
+        pose[:3, :3] = pose[:3, :3] @ self.site_to_tool
         return pose
 
     def link0(self) -> np.ndarray:

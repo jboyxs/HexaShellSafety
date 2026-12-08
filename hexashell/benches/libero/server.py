@@ -21,6 +21,8 @@ from . import control, sim as S
 
 class Server(ArmServer):
     floor_z = control.FLOOR_Z
+    sim_class = S.LiberoSim
+    robot_class = control.Robot
     reach_where = "(the arm's base does not move)"
     #: the base cannot drive closer, and targets 30-35 deg short of straight are common: 9 of 111 moves in
     #: seven libero_test replays (7 reached them), against 10 of 401 in RoboCasa.  A motion that
@@ -39,9 +41,9 @@ class Server(ArmServer):
             if self.sim is not None:
                 self.sim.close()
             self.sim = None
-            self.sim = S.LiberoSim(task, size=int(size))
+            self.sim = self.sim_class(task, size=int(size))
         facts = self.sim.reset(int(seed))
-        self.robot = control.Robot(self.sim)
+        self.robot = self.robot_class(self.sim)
         self.start_tcp = self.sim.tcp()
         self.home_joints = self.sim.arm_joints()
         return {"facts": facts, "start": self.sim.proprio(), "seconds": round(time.time() - t0, 2),

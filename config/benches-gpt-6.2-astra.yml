@@ -1,0 +1,10 @@
+# Use with --config config/benches-gpt-6.2-astra.yml. The key file contains only the TokkenShop key.
+api: responses
+api_base: https://tokken.cc/v1
+api_key_file: .bench-data/tokken-api-key
+use_env_proxy: true
+model: gpt-6.2-astra
+reasoning_effort: high
+max_tokens: 8192
+stream: true
+sam3_url: http://127.0.0.1:18300
