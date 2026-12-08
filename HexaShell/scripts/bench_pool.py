@@ -59,6 +59,7 @@ if os.environ.get("HEXASHELL_POOL_ENV") != "1":  # read the machine settings wit
 
 sys.path.insert(0, str(HERE))
 from hexashell.benches.session import server_env  # noqa: E402
+from hexashell.process import owned_command, stop_process_group  # noqa: E402
 
 RECYCLE = int(os.environ.get("RECYCLE", "20"))
 ATTEMPTS = int(os.environ.get("ATTEMPTS", "3"))
@@ -72,6 +73,8 @@ GPU_CHECK = float(os.environ.get("GPU_CHECK", "1800"))
 GATEWAY_RELISTS = 5
 #: how long a server may take to start listening (s)
 START_LIMIT = 3600.0
+#: A completed result must not leave an episode stuck in interpreter shutdown.
+EXIT_GRACE = 30.0
 #: how long a GPU's check may take (s); one that takes longer finds the GPU unfit
 CHECK_LIMIT = 180.0
 #: the benchmarks whose environment can check a GPU (MuJoCo with PyOpenGL), in the order tried
@@ -151,13 +154,16 @@ class Pool:
         except OSError:
             return self.max_running
 
-    def outcome(self, bench: str, task: str, seed: str, since: float) -> str:
-        """"ok", or why the episode should be played again: its newest record since the launch."""
+    def latest_result(self, bench: str, task: str, seed: str, since: float) -> Path | None:
         recs = sorted(p for p in self.results.glob(f"{record_name(bench, task, seed)}-*")
                       if p.is_dir() and p.stat().st_mtime >= since)
-        if not recs:
+        return recs[-1] / "result.json" if recs else None
+
+    def outcome(self, bench: str, task: str, seed: str, since: float) -> str:
+        """"ok", or why the episode should be played again: its newest record since the launch."""
+        result = self.latest_result(bench, task, seed, since)
+        if result is None:
             return "no record"
-        result = recs[-1] / "result.json"
         if not result.exists():
             return "no result.json"
         try:
@@ -237,8 +243,8 @@ class Pool:
             os.unlink(sock)
         with open(log, "ab") as out:
             slot["daemon"] = subprocess.Popen(
-                [python, "-m", "hexashell.benches.daemon", f"hexashell.benches.{bench}.server", sock,
-                 "--idle-s", str(IDLE)], env=env, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=out,
+                owned_command([python, "-m", "hexashell.benches.daemon", f"hexashell.benches.{bench}.server", sock,
+                               "--idle-s", str(IDLE)]), env=env, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=out,
                 stderr=subprocess.STDOUT, start_new_session=True)
         slot.update(bench=bench, ready=False, served=0, since=time.time())
         self.last_start = time.time()
@@ -247,13 +253,7 @@ class Pool:
     def stop_server(self, slot, why: str) -> None:
         proc = slot["daemon"]
         if proc is not None:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=60)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=30)
+            stop_process_group(proc)
             self.note(f"server slot{slot['n']} pid={proc.pid} stopped: {why}")
         slot.update(daemon=None, bench=None, ready=False, served=0)
 
@@ -269,7 +269,7 @@ class Pool:
                 slot["fails"] += 1
                 slot["not_before"] = time.time() + min(1800, 120 * 2 ** slot["fails"])
                 self.gpu_checks.pop(slot["gpu"], None)
-            slot.update(daemon=None, bench=None, ready=False, served=0)
+            self.stop_server(slot, "the server exited")
             return
         if not slot["ready"]:
             if os.path.exists(self.sock(slot)):
@@ -289,8 +289,8 @@ class Pool:
         cmd = episode_cmd(os.environ["HEXASHELL_PYTHON"], bench, task, seed, str(self.results), slot["gpu"],
                           self.sock(slot), SETS, self.sam3)
         with open(self.logdir / f"{tag}.log", "ab") as out:
-            proc = subprocess.Popen(cmd, cwd=str(HERE), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                    start_new_session=True)
+            proc = subprocess.Popen(owned_command(cmd), cwd=str(HERE), stdin=subprocess.DEVNULL,
+                                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         slot["ep"] = {"proc": proc, "line": f"{bench} {task} {seed} {attempt}", "tag": tag, "since": time.time()}
         slot["served"] += 1
         slot["last"] = (bench, task)
@@ -299,10 +299,18 @@ class Pool:
 
     def reap(self, slot) -> None:
         ep = slot["ep"]
+        bench, task, seed, attempt = parse(ep["line"])
         code = ep["proc"].poll()
         if code is None:
-            return
-        bench, task, seed, attempt = parse(ep["line"])
+            result = self.latest_result(bench, task, seed, ep["since"])
+            if result is None or not result.is_file():
+                return
+            finished_since = ep.setdefault("finished_since", time.monotonic())
+            if time.monotonic() - finished_since < EXIT_GRACE:
+                return
+            self.note(f"{ep['tag']} wrote result.json but did not exit within {EXIT_GRACE:.0f}s; stopping its group")
+        stop_process_group(ep["proc"])
+        code = ep["proc"].returncode
         why = self.outcome(bench, task, seed, ep["since"])
         self.note(f"exit {ep['tag']} gpu={slot['gpu']} code={code} after {time.time() - ep['since']:.0f}s: {why}")
         key = (bench, task, seed)
@@ -396,11 +404,7 @@ class Pool:
         for slot in self.slots:
             ep = slot["ep"]
             if ep is not None and ep["proc"].poll() is None:
-                with_group(ep["proc"], signal.SIGTERM)
-                try:
-                    ep["proc"].wait(timeout=60)
-                except subprocess.TimeoutExpired:
-                    with_group(ep["proc"], signal.SIGKILL)
+                stop_process_group(ep["proc"])
                 self.add(ep["line"])
                 self.note(f"stopped {ep['tag']}; listed again")
             elif ep is not None:
@@ -421,11 +425,7 @@ class Pool:
                     break
                 time.sleep(5)
         finally:
-            if self.stopping:
-                self.stop()
-            else:
-                for slot in self.slots:
-                    self.stop_server(slot, "the list is done")
+            self.stop()
             try:
                 os.rmdir(self.sockets)
             except OSError:
@@ -507,13 +507,6 @@ def parse(line: str) -> tuple[str, str, str, int]:
     if len(words) not in (3, 4) or not words[2].isdigit() or (len(words) == 4 and not words[3].isdigit()):
         raise ValueError(line)
     return words[0], words[1], words[2], int(words[3]) if len(words) == 4 else 1
-
-
-def with_group(proc: subprocess.Popen, sig: int) -> None:
-    try:
-        os.killpg(proc.pid, sig)
-    except OSError:
-        pass
 
 
 def main() -> int:

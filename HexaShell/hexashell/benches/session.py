@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from ..runtime.session import Attach, Session
+from ..process import owned_command, stop_process_group
 from . import wire
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -111,9 +112,10 @@ class SimServer:
         log = open(self.log_path, "ab") if self.log_path else subprocess.DEVNULL
         workdir = self.log_path.parent if self.log_path else ROOT
         try:
-            self.proc = subprocess.Popen([self.python, "-m", self.module, str(theirs.fileno())],
+            self.proc = subprocess.Popen(owned_command([self.python, "-m", self.module, str(theirs.fileno())]),
                                          pass_fds=(theirs.fileno(),), env=env, cwd=str(workdir),
-                                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+                                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                         start_new_session=True)
         finally:
             theirs.close()
             if log is not subprocess.DEVNULL:
@@ -189,11 +191,7 @@ class SimServer:
             self.sock.close()
             self.sock = None
         if self.proc is not None:
-            try:
-                self.proc.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait(timeout=10)
+            stop_process_group(self.proc)
             self.proc = None
 
 

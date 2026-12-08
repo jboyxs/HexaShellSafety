@@ -275,7 +275,7 @@ def test_all_tasks_reuses_rollouts_and_aggregates_conditions(tmp_path, monkeypat
         assert "--task" in cmd  # Completed data must never launch a pool.
         commands.append(cmd)
         with monkeypatch.context() as child_context:
-            child_context.setattr(sys, "argv", cmd[1:])
+            child_context.setattr(sys, "argv", cmd[4:])
             batch.main()
 
     monkeypatch.setattr(batch.subprocess, "run", child)

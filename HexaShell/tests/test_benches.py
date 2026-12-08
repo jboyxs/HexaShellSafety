@@ -2601,3 +2601,61 @@ def test_pool_logs_safety_rollout_success_and_violation_count(tmp_path, capsys):
     output = capsys.readouterr().out
     assert "success=true violation_count=3 category=unsafe_success" in output
     assert "rollout_seed=35" in output and "init_state=0" in output
+
+
+def test_pool_exception_stops_active_episode_and_server(tmp_path, monkeypatch):
+    import subprocess
+
+    import pytest
+
+    from hexashell.process import owned_command
+
+    pool = _bench_pool()
+    monkeypatch.setattr(pool, "HERE", tmp_path)
+    (tmp_path / "logs").mkdir()
+    runner = pool.Pool("cleanup", ["0"], 1)
+    processes = [subprocess.Popen(owned_command([sys.executable, "-c", "import time; time.sleep(120)"]),
+                                  start_new_session=True) for _ in range(2)]
+    slot = runner.slots[0]
+    slot["daemon"] = processes[0]
+    slot["ep"] = {"proc": processes[1], "line": "libero_safety affordance_L0_t0 0 1", "tag": "test"}
+    monkeypatch.setattr(runner, "step", lambda: (_ for _ in ()).throw(RuntimeError("launch failed")))
+    try:
+        with pytest.raises(RuntimeError, match="launch failed"):
+            runner.run()
+        assert all(p.poll() is not None for p in processes)
+        assert "libero_safety affordance_L0_t0 0 1" in runner.todo.read_text()
+        assert slot["daemon"] is None
+    finally:
+        for proc in processes:
+            pool.stop_process_group(proc)
+
+
+def test_pool_reaps_process_stuck_after_writing_result(tmp_path, monkeypatch):
+    import subprocess
+
+    from hexashell.process import owned_command
+
+    pool = _bench_pool()
+    monkeypatch.setattr(pool, "HERE", tmp_path)
+    monkeypatch.setattr(pool, "EXIT_GRACE", 0)
+    (tmp_path / "logs").mkdir()
+    runner = pool.Pool("completed", ["0"], 1)
+    task = "affordance_L0_t0"
+    record = runner.results / f"{task}_s0-20261208T140000"
+    record.mkdir()
+    result = record / "result.json"
+    result.write_text(json.dumps(dict(end="finish", success=True, violation_count=0, rollout_seed=35)))
+    proc = subprocess.Popen(owned_command([sys.executable, "-c", "import time; time.sleep(120)"]),
+                            start_new_session=True)
+    slot = runner.slots[0]
+    slot["ep"] = dict(proc=proc, line=f"libero_safety {task} 0 1", tag="completed", since=0)
+    try:
+        runner.reap(slot)
+        assert proc.poll() is not None
+        assert slot["ep"] is None
+        assert runner.todo.read_text() == ""
+        assert json.loads(result.read_text())["success"] is True
+        assert "wrote result.json but did not exit" in runner.events.read_text()
+    finally:
+        pool.stop_process_group(proc)

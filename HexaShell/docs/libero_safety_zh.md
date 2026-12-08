@@ -117,6 +117,8 @@ set -o pipefail
 
 任务顺序执行，每个任务内部三路并行，先跑 guided 再跑 unguided。已有首个任务的 60 条有效轨迹时，将新增 3,540 次 rollout。全部任务覆盖完整后，`results/astra/summary.json` 包含每组 1,800 条轨迹的四类统计，以及逐任务统计。重新统计可运行 `"$HEXASHELL_PYTHON" scripts/bench_libero_safety.py astra --all-tasks --score-only`。
 
+批跑、回合、仿真服务和 Python worker 的子进程在 Linux 上绑定父进程生命周期。父进程被终止时，对应子进程自动退出。正常回收和异常退出都会清理所属进程组；回合写出 `result.json` 后超过 30 秒仍未退出时，runner 会停止其进程组，保留已完成的结果后继续调度。清理超时会升级为强制终止并等待回收。
+
 每条可评分 rollout 结束时，终端、总日志和各批次的 `logs/<批次名>.events` 输出 `result` 行，包含运行名、任务、初始状态、rollout 种子、`success`、`violation_count`、四类归属和原始记录目录。随后出现的 `exit ... ok` 表示该回合产出了可用记录。任务是否成功以 `result` 行的 `success` 为准。
 
 ### 直接观察 MuJoCo 场景

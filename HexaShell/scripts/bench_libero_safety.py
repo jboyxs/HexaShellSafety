@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from hexashell.benches.libero_safety import protocol as P  # noqa: E402
 from scripts.bench_score import is_libero_safety_result, load  # noqa: E402
+from hexashell.process import owned_command  # noqa: E402
 
 CHECKPOINT_COUNT = 3
 METRICS = ("success_rate", "collision_rate", "violation_rate")
@@ -142,7 +143,7 @@ def run_all_tasks(args) -> None:
             if args.score_only:
                 cmd.append("--score-only")
             print(f"Task {task} ({tasks.index(task) + 1}/{len(tasks)})", flush=True)
-            subprocess.run(cmd, cwd=ROOT, check=True)
+            subprocess.run(owned_command(cmd), cwd=ROOT, check=True)
         results = {}
         for condition in plan["conditions"]:
             settings = dict(safety_guidance=condition == "guided", safety_feedback=condition == "guided",
@@ -193,7 +194,7 @@ def run_replica(replica, condition, settings, trials, slots, score_only):
         env = {**os.environ, "SETS": " ".join(overrides)}
         if seed is not None:
             env["HEXASHELL_LIBERO_SAFETY_ROLLOUT_SEED"] = str(seed)
-        subprocess.run([sys.executable, str(ROOT / "scripts" / "bench_pool.py"), run_name, slots],
+        subprocess.run(owned_command([sys.executable, str(ROOT / "scripts" / "bench_pool.py"), run_name, slots]),
                        cwd=ROOT, env=env, check=True)
         rows = matching_rows()
     return rows

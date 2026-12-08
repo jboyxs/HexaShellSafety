@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import wire
+from ..process import owned_command
 
 ROOT = Path(__file__).resolve().parents[2]
 BOOT = ("import sys; sys.path.insert(0, sys.argv[3]); "
@@ -97,8 +98,8 @@ class Kernel:
             "TMPDIR": str(self.workspace),
         }
         self.proc = subprocess.Popen(
-            [self.python, "-I", "-B", "-c", BOOT, str(theirs.fileno()), str(self.workspace), str(ROOT),
-             str(self.cpu_s), self.proxy],
+            owned_command([self.python, "-I", "-B", "-c", BOOT, str(theirs.fileno()), str(self.workspace), str(ROOT),
+                           str(self.cpu_s), self.proxy]),
             pass_fds=(theirs.fileno(),), env=env, cwd=str(self.workspace), stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=open(self.workspace.parent / "worker.err", "ab"),
             start_new_session=True)
